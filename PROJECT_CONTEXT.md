@@ -1610,3 +1610,22 @@ SQLite, sends the question and up to four relevant passages, and lists the
 entries consulted. The prototype uses one question per request and a shared
 25-second cooldown. Test both triggers in the Discord Test Server before
 enabling additional channels.
+
+### Onolis voice update deployment
+
+The user reported both Discord triggers working on the initial release.
+Commit `5a7360a` adds a warmer, wittier voice, clearer cooldown and no-match
+messages, and sentence-boundary handling for clipped replies. It was pushed
+and deployed via verified bundle. All 73 offline tests passed locally and
+on OCI. The service restarted at 9:28:18 PM EST on November 28, 2026
+(02:28:18 UTC on November 29) and connected to Discord. SQLite integrity
+and foreign-key checks passed, with 72 entries before and after.
+This release changes no database write path. The live voice check is pending.
+
+### Corunum distance reference
+
+The Codex Setting entry contains the scale notes. Onolis can also calculate
+straight-line distances between two named Corunum pins using
+`static/corunum-map-scale.json`. The Adlucem–Irdor anchor is 705 miles.
+The approximate 2,400-mile mainland width is an orientation reference.
+Explicit road-distance questions continue through the ordinary lore lookup.

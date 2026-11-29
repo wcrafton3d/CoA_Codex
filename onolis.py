@@ -1,6 +1,7 @@
 """Read-only, opt-in lore answers for the Discord Codex."""
 
 import json
+from math import hypot
 import re
 import sqlite3
 from contextlib import closing
@@ -68,6 +69,10 @@ def find_passages(database, question):
 
 
 def answer(database, question, api_key, model):
+    distance = mapped_distance_answer(question)
+    if distance is not None:
+        return distance
+
     passages = find_passages(database, question)
     if not passages:
         return (
@@ -109,3 +114,41 @@ def answer(database, question, api_key, model):
         reply = reply[:sentences[-1].end()]
     sources = ", ".join(dict.fromkeys(passage["title"] for passage in passages))
     return reply + "\n\nCodex references: " + sources[:450]
+
+
+def mapped_distance_answer(question):
+    """Calculate straight-line mileage for a question naming two map pins."""
+    query = question.casefold().replace("’", "'")
+    if not re.search(r"\b(?:distance|miles?|how far|far apart)\b", query):
+        return None
+    if re.search(r"\b(?:by road|on foot|road distance|travel time)\b", query):
+        return None
+
+    static = Path(__file__).resolve().parent / "static"
+    pins = json.loads((static / "corunum-map-locations.json").read_text(encoding="utf-8"))
+    matches = [
+        pin for pin in pins
+        if re.search(
+            r"(?<!\w)" + re.escape(pin["name"].casefold().replace("’", "'")) + r"(?!\w)",
+            query,
+        )
+    ]
+    if len(matches) != 2:
+        return None
+
+    scale = json.loads((static / "corunum-map-scale.json").read_text(encoding="utf-8-sig"))
+    calibration = scale["calibration"]
+    by_number = {pin["number"]: pin for pin in pins}
+    anchor_from = by_number[calibration["from_pin"]]
+    anchor_to = by_number[calibration["to_pin"]]
+    anchor_span = hypot(anchor_to["x"] - anchor_from["x"],
+                        anchor_to["y"] - anchor_from["y"])
+
+    first, second = matches
+    span = hypot(second["x"] - first["x"], second["y"] - first["y"])
+    miles = round(span * calibration["straight_line_miles"] / anchor_span)
+    return (
+        f"By my reckoning, **{first['name']}** and **{second['name']}** are "
+        f"about **{miles:,} miles apart as the crow flies**. The roads may "
+        "have other ideas.\n\nSource: Corunum map scale."
+    )
