@@ -1789,9 +1789,14 @@ def build_codex_home_embeds(categories):
     home_embed.add_field(
         name="🔎 Getting Started",
         value=(
-            "Use `/wiki` to search for a specific "
-            "entry, or select a category below "
-            "to browse the Codex."
+            "**Browse** — Use the category buttons or **Browse Tags** to explore the Codex.\n"
+            "**`/wiki`** — Open a specific entry by name.\n"
+            "**`/wiki-search`** — Find entries by keyword, including text on later pages.\n"
+            "**`/wiki-tag`** — Browse entries with a specific tag.\n"
+            "**`/wiki-map`** — Open the Corunum map and choose a numbered location.\n"
+            "**`/ask-onolis`** — Ask about lore or the straight-line distance between two "
+            "mapped locations. In enabled channels, you can also start a message with **@Onolis**.\n"
+            "**Reading an entry** — Use **Previous** and **Next** when it has multiple pages."
         ),
         inline=False
     )
