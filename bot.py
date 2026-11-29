@@ -1570,7 +1570,8 @@ async def ask_onolis_in_channel(channel_id, question, send, defer=None):
         return
     now = time.monotonic()
     if now < onolis_next_request:
-        await send("Give me a moment to finish consulting the records.")
+        seconds = int(onolis_next_request - now) + 1
+        await send(f"Onolis is on cooldown. Ask again in {seconds} seconds.")
         return
     onolis_next_request = now + 25
     if defer:
