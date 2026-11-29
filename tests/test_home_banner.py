@@ -54,8 +54,22 @@ class HomeBannerTests(unittest.IsolatedAsyncioTestCase):
             "display_category": AsyncMock(),
             "display_tag_browser": AsyncMock(),
             "display_wiki_map": AsyncMock(),
+            "get_entry": Mock(return_value=("start-here",)),
+            "display_wiki_entry": AsyncMock(),
         }
         exec(compile(MODULE, str(SOURCE), "exec"), self.ns)
+
+    async def test_start_here_opens_guide_with_home_history_at_category_limit(self):
+        self.categories[:] = [f"Category {i}" for i in range(20)]
+        view = self.ns["CodexHomeView"](author_id=7)
+        start, = [button for button in view.children if button.label == "Start Here"]
+        i = interaction()
+        await start.callback(i)
+        self.ns["get_entry"].assert_called_once_with("start-here")
+        self.ns["display_wiki_entry"].assert_awaited_once_with(
+            i, ("start-here",), history=[("home",)]
+        )
+        self.assertEqual(len(view.children), 23)
 
     def assert_home_embeds(self, embeds):
         self.assertEqual(len(embeds), 2)

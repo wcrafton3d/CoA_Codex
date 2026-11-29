@@ -1657,21 +1657,27 @@ class CodexHomeView(discord.ui.View):
 
         self.author_id = author_id
 
-        categories = get_categories()
+        start_button = discord.ui.Button(
+            label="Start Here",
+            emoji="🧭",
+            style=discord.ButtonStyle.success,
+            row=0
+        )
 
-        for category in categories[:20]:
-
-            button = discord.ui.Button(
-                label=category[:80],
-                emoji=get_category_icon(category),
-                style=discord.ButtonStyle.secondary
+        async def start_callback(interaction: discord.Interaction):
+            entry = get_entry("start-here")
+            if entry is None:
+                await interaction.response.send_message(
+                    "The Start Here guide is currently unavailable.",
+                    ephemeral=True
+                )
+                return
+            await display_wiki_entry(
+                interaction, entry, history=[make_home_state()]
             )
 
-            button.callback = self.create_category_callback(
-                category
-            )
-
-            self.add_item(button)
+        start_button.callback = start_callback
+        self.add_item(start_button)
 
         # --------------------------------------------------
         # Tags Button
@@ -1719,6 +1725,15 @@ class CodexHomeView(discord.ui.View):
         map_button.callback = map_callback
         self.add_item(map_button)
 
+        for category in get_categories()[:20]:
+            button = discord.ui.Button(
+                label=category[:80],
+                emoji=get_category_icon(category),
+                style=discord.ButtonStyle.secondary
+            )
+            button.callback = self.create_category_callback(category)
+            self.add_item(button)
+
     def create_category_callback(
         self,
         category: str
@@ -1757,6 +1772,8 @@ def build_codex_home_embeds(categories):
         title="📖 The CoA Codex",
         description=(
             "Welcome to the Codex.\n\n"
+            "**New to Circle of Allwai?** Select **Start Here** to learn "
+            "how to make a character and join the story.\n\n"
             "Explore the world, its people, "
             "factions, locations, history, and more "
             "using the categories below."
