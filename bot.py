@@ -1,11 +1,16 @@
+import asyncio
 import json
 import os
 import sqlite3
+import time
+from urllib.error import URLError
 from pathlib import Path
 
 import discord
 from discord import app_commands
 from dotenv import load_dotenv
+
+import onolis
 
 
 # --------------------------------------------------
@@ -1545,6 +1550,68 @@ class RPGWikiBot(discord.Client):
 
 
 bot = RPGWikiBot()
+
+ONOLIS_CHANNEL_IDS = {
+    value.strip() for value in os.getenv("ONOLIS_CHANNEL_IDS", "").split(",")
+    if value.strip()
+}
+onolis_next_request = 0.0
+
+
+async def ask_onolis_in_channel(channel_id, question, send, defer=None):
+    global onolis_next_request
+    api_key = os.getenv("GEMINI_API_KEY")
+    if str(channel_id) not in ONOLIS_CHANNEL_IDS or not api_key:
+        await send("Onolis is unavailable in this channel.")
+        return
+    question = question.strip()
+    if not question or len(question) > 500:
+        await send("Ask Onolis a question between 1 and 500 characters.")
+        return
+    now = time.monotonic()
+    if now < onolis_next_request:
+        await send("Give me a moment to finish consulting the records.")
+        return
+    onolis_next_request = now + 25
+    if defer:
+        await defer()
+    try:
+        reply = await asyncio.to_thread(
+            onolis.answer, DATABASE, question, api_key,
+            os.getenv("ONOLIS_MODEL") or "gemini-3.1-flash-lite"
+        )
+    except (URLError, TimeoutError, ValueError, sqlite3.Error):
+        reply = "I cannot consult the records just now. Try again shortly."
+    await send(reply)
+
+
+@bot.tree.command(name="ask-onolis", description="Ask Wizard Onolis about Codex lore.")
+@app_commands.guild_only()
+async def ask_onolis(interaction: discord.Interaction, question: str):
+    async def send(text):
+        options = {"allowed_mentions": discord.AllowedMentions.none()}
+        if interaction.response.is_done():
+            await interaction.edit_original_response(content=text, **options)
+        else:
+            await interaction.response.send_message(text, ephemeral=True, **options)
+
+    await ask_onolis_in_channel(interaction.channel_id, question, send,
+                                interaction.response.defer)
+
+
+@bot.event
+async def on_message(message: discord.Message):
+    if message.guild is None or message.author.bot or bot.user is None:
+        return
+    if str(message.channel.id) not in ONOLIS_CHANNEL_IDS:
+        return
+    for mention in (f"<@{bot.user.id}>", f"<@!{bot.user.id}>"):
+        if message.content.startswith(mention):
+            async def send(text):
+                await message.reply(text, allowed_mentions=discord.AllowedMentions.none())
+
+            await ask_onolis_in_channel(message.channel.id, message.content[len(mention):], send)
+            return
 
 
 # --------------------------------------------------

@@ -1,6 +1,6 @@
 # CoA Codex --- Project Context
 
-**Last updated:** 2026-11-13\
+**Last updated:** 2026-11-28\
 **Repository:** `https://github.com/wcrafton3d/CoA_Codex.git`\
 **Application:** Discord fantasy-world Codex/wiki bot\
 **Stack:** Python, discord.py, SQLite
@@ -1431,9 +1431,8 @@ As of 2026-11-13:
 -   Treat OCI as the live bot until explicitly stopped.
 -   Do not start local while production is live.
 
-**Next development action:** visually verify the revised `/wiki-map` image,
-pin numbering and legibility, entry selection, and Back/Home navigation in
-the Discord Test Server.
+**Current checkpoint:** the user approved the deployed Solmaro and Myvilion
+map on 2026-11-28. Future map and player onboarding ideas are in Section 32.
 
 ## 27. Maintenance rule
 
@@ -1573,5 +1572,41 @@ tests passed locally and on OCI. `coa-codex.service` restarted at 8:34:14 PM
 EST (2026-11-26 01:34:14 UTC) and connected to the Discord gateway. Counts
 remained 72 entries, 87 pages, six categories, and 68 relationships. SQLite
 integrity and foreign keys passed, and bootstrap was complete. No backup was
-needed for this image and picker update. Live Discord visual verification
-of the new map and shrine option remains pending.
+needed for this image and picker update. On 2026-11-28, the user reported
+that everything looked good. Individual Discord interactions were not
+reported separately.
+
+## 32. Possible future developments
+
+- Expand `/wiki-map` into a map menu. Start with Corunum and a regional map
+  such as Betweenholds, then add territory maps and settlement or city maps
+  as artwork becomes available. Let players move from continent to region
+  to settlement and return to the previous map. Each map can have its own
+  numbered pins and links to Codex entries.
+- Consider a **Getting Started** guide from the Codex home screen. The
+  existing field explains how to browse the wiki. Expand it to explain
+  entry lookup, search, tag browsing, the map picker, and entry page
+  navigation. A player guide could also
+  cover how to join play, how to prepare for a first session, what lore to
+  read first, and where to ask for help. Link to the group's existing rules
+  and character resources when available.
+- Consider an **Events** category for recaps of completed story threads.
+  Selected recaps can feed an essential lore reading list alongside key
+  entries, with links to relevant people and places.
+
+## Wizard Onolis Q&A prototype
+
+The local bot supports `/ask-onolis` and a direct bot mention at the start
+of a message. A Discord server nickname of Onolis changes how the mention
+appears. Enable the feature with `GEMINI_API_KEY` and a comma-separated
+`ONOLIS_CHANNEL_IDS` list. `ONOLIS_MODEL` optionally overrides
+`gemini-3.1-flash-lite`. The OCI smoke check generated text with this
+model after generation with Gemini 3.8 Flash timed out twice.
+Keep the key in the service environment or ignored local configuration.
+
+Only entries tagged `onolis-public` supply lore to the Gemini API.
+Review every page of an entry before applying that tag. The bot reads from
+SQLite, sends the question and up to four relevant passages, and lists the
+entries consulted. The prototype uses one question per request and a shared
+25-second cooldown. Test both triggers in the Discord Test Server before
+enabling additional channels.
