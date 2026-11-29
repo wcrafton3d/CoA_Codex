@@ -1629,3 +1629,13 @@ straight-line distances between two named Corunum pins using
 `static/corunum-map-scale.json`. The Adlucem–Irdor anchor is 705 miles.
 The approximate 2,400-mile mainland width is an orientation reference.
 Explicit road-distance questions continue through the ordinary lore lookup.
+
+### Getting Started guide deployment
+
+Commit `5662d10` expanded the home guide to cover player commands,
+Onolis, and page navigation. The field uses 569 characters. All 73
+offline tests passed locally and on OCI. The service restarted on
+November 28, 2026 at 10:13:41 PM EST (03:13:41 UTC on November 29)
+and connected to Discord. SQLite integrity and foreign-key checks passed
+with 72 entries before and after. No new backup was needed for this
+display-only update. Live visual review remains pending.

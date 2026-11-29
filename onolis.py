@@ -35,10 +35,21 @@ STOP_WORDS = set(
     "about are can could did does for from how the their there they this "
     "was were what when where which who why will with would you your tell".split()
 )
+DATE_QUESTION = re.compile(r"\b(?:when|date|year|era|timeline|how long ago)\b", re.I)
 
 
 def words(text):
-    return set(re.findall(r"[^\W_]{3,}", text.casefold())) - STOP_WORDS
+    tokens = set(re.findall(r"[^\W_]{3,}", text.casefold())) - STOP_WORDS
+    return {singular(token) for token in tokens}
+
+
+def singular(word):
+    """Normalize common regular plurals for lexical matching."""
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 4 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        return word[:-1]
+    return word
 
 
 def find_passages(database, question):
@@ -55,11 +66,15 @@ def find_passages(database, question):
         """).fetchall()
 
     ranked = []
+    date_question = DATE_QUESTION.search(question)
     for title, tags, page, content in rows:
         if "onolis-public" not in {tag.strip().casefold() for tag in (tags or "").split(",")}:
             continue
-        score = 6 * len(terms & words(title)) + len(terms & words(content))
+        title_terms = words(title)
+        score = 6 * len(terms & title_terms) + len(terms & words(content))
         if score:
+            if date_question and "timeline" in title_terms:
+                score += 16
             ranked.append((score, title, page, content))
     ranked.sort(key=lambda row: (-row[0], row[1], row[2]))
     return [
