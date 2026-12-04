@@ -1,0 +1,9 @@
+{
+  "map": "Zaunduil",
+  "coordinate_space": "485 × 416 overlay",
+  "calibration": {
+    "from_pin": 1,
+    "to_pin": 8,
+    "straight_line_miles": 300
+  }
+}

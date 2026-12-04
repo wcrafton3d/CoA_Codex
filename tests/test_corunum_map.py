@@ -18,7 +18,8 @@ LOCATIONS = json.loads(
     (ROOT / "static/corunum-map-locations.json").read_text(encoding="utf-8")
 )
 NAMES = {
-    "make_map_state", "CorunumMapView", "display_wiki_map", "get_map_entry"
+    "make_map_state", "CorunumMapView", "display_wiki_map", "get_map_entry",
+    "map_details",
 }
 tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
 nodes = [
@@ -47,6 +48,9 @@ class CorunumMapTests(unittest.IsolatedAsyncioTestCase):
         self.ns = {
             "discord": discord,
             "CORUNUM_MAP_URL": "https://example.com/corunum-map-pinned.jpg",
+            "__file__": str(SOURCE),
+            "Path": Path,
+            "json": json,
             "CORUNUM_MAP_LOCATIONS": LOCATIONS,
             "get_map_entry": Mock(return_value=None),
             "display_wiki_entry": AsyncMock(),
@@ -63,7 +67,7 @@ class CorunumMapTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(LOCATIONS[0]["name"], "Adlucem")
         i = interaction()
-        await self.ns["display_wiki_map"](i)
+        await self.ns["display_wiki_map"](i, map_key="corunum")
         call = i.response.send_message.call_args
         self.assertEqual(call.kwargs["embed"].image.url,
                          self.ns["CORUNUM_MAP_URL"])
@@ -81,6 +85,23 @@ class CorunumMapTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(i.response.send_message.call_args.kwargs["ephemeral"])
         self.ns["display_wiki_entry"].assert_not_awaited()
 
+    async def test_menu_opens_zaunduil_with_its_own_pins_and_back_state(self):
+        menu = interaction()
+        await self.ns["display_wiki_map"](menu)
+        view = menu.response.send_message.call_args.kwargs["view"]
+        pick = next(button for button in view.children if button.label == "Zaunduil")
+        opened = interaction()
+        await pick.callback(opened)
+        result = opened.response.edit_message.call_args.kwargs
+        self.assertIn("300 miles", result["embed"].description)
+        island = result["view"]
+        self.assertEqual(len(island.location_select.options), 8)
+        self.assertEqual(island.location_select.options[-1].label, "#8 Hanuke Temple")
+        await island.go_back(opened)
+        self.ns["navigate_to_state"].assert_awaited_once_with(
+            opened, {"type": "map", "map_key": None}, []
+        )
+
     async def test_existing_entry_opens_with_map_in_history(self):
         entry = ("heurr", "Heurr", "Location", "", "", None)
         self.ns["get_map_entry"].return_value = entry
@@ -89,7 +110,7 @@ class CorunumMapTests(unittest.IsolatedAsyncioTestCase):
         view.location_select._values = ["13"]
         await view.select_location(i)
         self.ns["display_wiki_entry"].assert_awaited_once_with(
-            i, entry, history=[{"type": "home"}, {"type": "map"}]
+            i, entry, history=[{"type": "home"}, {"type": "map", "map_key": "corunum"}]
         )
 
     async def test_adlucem_pin_uses_current_entry_title(self):

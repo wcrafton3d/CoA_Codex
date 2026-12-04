@@ -140,7 +140,15 @@ def mapped_distance_answer(question):
         return None
 
     static = Path(__file__).resolve().parent / "static"
-    pins = json.loads((static / "corunum-map-locations.json").read_text(encoding="utf-8"))
+    for map_key in ("corunum", "zaunduil"):
+        reply = distance_on_map(static, map_key, query)
+        if reply is not None:
+            return reply
+    return None
+
+
+def distance_on_map(static, map_key, query):
+    pins = json.loads((static / f"{map_key}-map-locations.json").read_text(encoding="utf-8"))
     matches = [
         pin for pin in pins
         if re.search(
@@ -151,7 +159,7 @@ def mapped_distance_answer(question):
     if len(matches) != 2:
         return None
 
-    scale = json.loads((static / "corunum-map-scale.json").read_text(encoding="utf-8-sig"))
+    scale = json.loads((static / f"{map_key}-map-scale.json").read_text(encoding="utf-8-sig"))
     calibration = scale["calibration"]
     by_number = {pin["number"]: pin for pin in pins}
     anchor_from = by_number[calibration["from_pin"]]
@@ -165,5 +173,5 @@ def mapped_distance_answer(question):
     return (
         f"By my reckoning, **{first['name']}** and **{second['name']}** are "
         f"about **{miles:,} miles apart as the crow flies**. The roads may "
-        "have other ideas.\n\nSource: Corunum map scale."
+        f"have other ideas.\n\nSource: {map_key.title()} map scale."
     )

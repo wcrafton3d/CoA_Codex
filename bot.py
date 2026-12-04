@@ -1244,10 +1244,8 @@ def make_home_state():
     }
 
 
-def make_map_state():
-    """Create a navigation state representing the Corunum map."""
-
-    return {"type": "map"}
+def make_map_state(map_key=None):
+    return {"type": "map", "map_key": map_key}
 
 
 def make_category_state(
@@ -1709,7 +1707,7 @@ class CodexHomeView(discord.ui.View):
         self.add_item(tags_button)
 
         map_button = discord.ui.Button(
-            label="Corunum Map",
+            label="Explore Maps",
             emoji="🗺️",
             style=discord.ButtonStyle.primary,
             row=3
@@ -1810,7 +1808,7 @@ def build_codex_home_embeds(categories):
             "**`/wiki`** — Open a specific entry by name.\n"
             "**`/wiki-search`** — Find entries by keyword, including text on later pages.\n"
             "**`/wiki-tag`** — Browse entries with a specific tag.\n"
-            "**`/wiki-map`** — Open the Corunum map and choose a numbered location.\n"
+            "**`/wiki-map`** — Choose a map and explore its numbered locations.\n"
             "**`/ask-onolis`** — Ask about lore or the straight-line distance between two "
             "mapped locations. In enabled channels, you can also start a message with **@Onolis**.\n"
             "**Reading an entry** — Use **Previous** and **Next** when it has multiple pages."
@@ -1903,14 +1901,56 @@ def get_map_entry(title: str):
     )
 
 
+def map_details(map_key):
+    if map_key == "corunum":
+        return "Corunum", CORUNUM_MAP_URL, CORUNUM_MAP_LOCATIONS
+    if map_key == "zaunduil":
+        locations = json.loads(
+            (Path(__file__).resolve().parent / "static/zaunduil-map-locations.json")
+            .read_text(encoding="utf-8")
+        )
+        url = CORUNUM_MAP_URL.rsplit("/", 1)[0] + "/zaunduil-map-v1.png"
+        return "Zaunduil", url, locations
+    raise ValueError(f"Unknown map: {map_key}")
+
+
 class CorunumMapView(discord.ui.View):
     """Select a numbered map pin and open its matching Codex entry."""
 
-    def __init__(self, author_id: int, history=None):
+    def __init__(self, author_id: int, history=None, map_key="corunum"):
         super().__init__(timeout=300)
         self.author_id = author_id
         self.history = history or []
 
+        self.map_key = map_key
+        if map_key is None:
+            for key, label in (("corunum", "Corunum"), ("zaunduil", "Zaunduil")):
+                button = discord.ui.Button(label=label, style=discord.ButtonStyle.primary)
+                button.callback = self.open_map_callback(key)
+                self.add_item(button)
+        else:
+            self.locations = map_details(map_key)[2]
+            self.add_location_picker()
+
+        if self.history:
+            back = discord.ui.Button(label="Back", emoji="↩️", style=discord.ButtonStyle.primary)
+            back.callback = self.go_back
+            self.add_item(back)
+
+        home = discord.ui.Button(label="Home", emoji="🏠", style=discord.ButtonStyle.success)
+        home.callback = self.go_home
+        self.add_item(home)
+
+    def open_map_callback(self, map_key):
+        async def callback(interaction):
+            if await self.check_owner(interaction):
+                await display_wiki_map(
+                    interaction, edit=True,
+                    history=self.history + [make_map_state()], map_key=map_key
+                )
+        return callback
+
+    def add_location_picker(self):
         select = discord.ui.Select(
             placeholder="Choose a numbered location",
             options=[
@@ -1918,27 +1958,12 @@ class CorunumMapView(discord.ui.View):
                     label=f"#{location['number']} {location['name']}"[:100],
                     value=str(location["number"])
                 )
-                for location in CORUNUM_MAP_LOCATIONS
+                for location in self.locations
             ]
         )
         select.callback = self.select_location
         self.location_select = select
         self.add_item(select)
-
-        if self.history:
-            back = discord.ui.Button(
-                label="Back", emoji="↩️",
-                style=discord.ButtonStyle.primary
-            )
-            back.callback = self.go_back
-            self.add_item(back)
-
-        home = discord.ui.Button(
-            label="Home", emoji="🏠",
-            style=discord.ButtonStyle.success
-        )
-        home.callback = self.go_home
-        self.add_item(home)
 
     async def check_owner(self, interaction: discord.Interaction):
         if interaction.user.id != self.author_id:
@@ -1955,7 +1980,7 @@ class CorunumMapView(discord.ui.View):
 
         number = int(self.location_select.values[0])
         location = next(
-            item for item in CORUNUM_MAP_LOCATIONS
+            item for item in self.locations
             if item["number"] == number
         )
         entry = get_map_entry(location["name"])
@@ -1970,7 +1995,7 @@ class CorunumMapView(discord.ui.View):
         await display_wiki_entry(
             interaction,
             entry,
-            history=self.history + [make_map_state()]
+            history=self.history + [make_map_state(self.map_key)]
         )
 
     async def go_back(self, interaction: discord.Interaction):
@@ -1992,22 +2017,26 @@ class CorunumMapView(discord.ui.View):
 
 
 async def display_wiki_map(
-    interaction: discord.Interaction, edit=False, history=None
+    interaction: discord.Interaction, edit=False, history=None, map_key=None
 ):
     """Show the pinned map with a picker for all documented locations."""
 
     embed = discord.Embed(
-        title="🗺️ Map of Corunum",
+        title="🗺️ Explore Maps",
         description=(
-            "Select a numbered pin below to open its Codex entry. "
-            "Locations without entries remain visible on the map. "
-            "Open the image to zoom in."
+            "Choose a map to explore its numbered locations."
         ),
         color=discord.Color.gold()
     )
-    embed.set_image(url=CORUNUM_MAP_URL)
-    embed.set_footer(text=f"{len(CORUNUM_MAP_LOCATIONS)} mapped locations")
-    view = CorunumMapView(interaction.user.id, history=history)
+    if map_key is not None:
+        name, url, locations = map_details(map_key)
+        embed.title = f"🗺️ Map of {name}"
+        embed.description = "Select a numbered pin to open its Codex entry. Open the image to zoom in."
+        if map_key == "zaunduil":
+            embed.description += "\n\n**Scale:** Ruhahe Temple (#1) to Hanuke Temple (#8) is about **300 miles** in a straight line."
+        embed.set_image(url=url)
+        embed.set_footer(text=f"{len(locations)} mapped locations")
+    view = CorunumMapView(interaction.user.id, history=history, map_key=map_key)
 
     if edit:
         if interaction.response.is_done():
@@ -3547,7 +3576,8 @@ async def navigate_to_state(
         await display_wiki_map(
             interaction,
             edit=True,
-            history=history
+            history=history,
+            map_key=state.get("map_key")
         )
         return
 
@@ -3903,7 +3933,7 @@ async def wiki_home(
 
 @bot.tree.command(
     name="wiki-map",
-    description="Browse the numbered locations on the map of Corunum."
+    description="Choose a map and browse its numbered locations."
 )
 async def wiki_map(interaction: discord.Interaction):
     await display_wiki_map(interaction)

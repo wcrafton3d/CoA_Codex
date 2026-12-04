@@ -107,7 +107,7 @@ class HomeBannerTests(unittest.IsolatedAsyncioTestCase):
     async def test_home_map_button_opens_map_with_back_history(self):
         view = self.ns["CodexHomeView"](author_id=7)
         button = next(item for item in view.children
-                      if getattr(item, "label", None) == "Corunum Map")
+                      if getattr(item, "label", None) == "Explore Maps")
         i = interaction()
         await button.callback(i)
         self.ns["display_wiki_map"].assert_awaited_once_with(
