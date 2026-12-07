@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import sqlite3
 import time
@@ -1548,6 +1549,61 @@ class RPGWikiBot(discord.Client):
 
 
 bot = RPGWikiBot()
+
+NSFW_REACTION_CHANNEL_ID = os.getenv("NSFW_REACTION_CHANNEL_ID", "").strip()
+NSFW_REACTION_MESSAGE_ID = os.getenv("NSFW_REACTION_MESSAGE_ID", "").strip()
+NSFW_REACTION_ROLE_ID = os.getenv("NSFW_REACTION_ROLE_ID", "").strip()
+NSFW_REACTION_EMOJI = "😇"
+
+
+async def update_nsfw_reaction_role(payload, grant):
+    if (
+        payload.guild_id not in DISCORD_GUILD_IDS
+        or str(payload.channel_id) != NSFW_REACTION_CHANNEL_ID
+        or str(payload.message_id) != NSFW_REACTION_MESSAGE_ID
+        or str(payload.emoji) != NSFW_REACTION_EMOJI
+        or payload.burst
+        or not NSFW_REACTION_ROLE_ID.isdecimal()
+    ):
+        return
+
+    guild = bot.get_guild(payload.guild_id)
+    if guild is None:
+        return
+    role = guild.get_role(int(NSFW_REACTION_ROLE_ID))
+    if (
+        role is None
+        or role.id == WORLD_BUILDER_ROLE_IDS.get(guild.id)
+        or role.permissions.administrator
+        or not role.is_assignable()
+    ):
+        return
+
+    try:
+        member = payload.member or guild.get_member(payload.user_id)
+        if member is None:
+            member = await guild.fetch_member(payload.user_id)
+        if member.bot:
+            return
+        change_role = member.add_roles if grant else member.remove_roles
+        await change_role(role, reason="NSFW visibility reaction in #roles")
+    except discord.NotFound:
+        return
+    except discord.HTTPException as exc:
+        logging.getLogger(__name__).warning(
+            "NSFW reaction role update failed in guild %s (HTTP %s)",
+            guild.id, exc.status
+        )
+
+
+@bot.event
+async def on_raw_reaction_add(payload: discord.RawReactionActionEvent):
+    await update_nsfw_reaction_role(payload, grant=True)
+
+
+@bot.event
+async def on_raw_reaction_remove(payload: discord.RawReactionActionEvent):
+    await update_nsfw_reaction_role(payload, grant=False)
 
 ONOLIS_CHANNEL_IDS = {
     value.strip() for value in os.getenv("ONOLIS_CHANNEL_IDS", "").split(",")
