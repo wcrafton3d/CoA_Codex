@@ -20,6 +20,7 @@ NAMES = {
     "WikiEntrySearchModal",
     "WikiSearchResultView",
     "WikiManagementView",
+    "WikiDeleteLinkConfirmation",
 }
 tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
 nodes = []
@@ -68,6 +69,28 @@ class PageManagementUiTests(unittest.IsolatedAsyncioTestCase):
 
     def labels(self, view):
         return [child.label for child in view.children]
+
+    async def test_delete_link_button_and_confirmation(self):
+        panel = self.ns["WikiManagementView"](7)
+        button = next(child for child in panel.children if child.label == "Delete Link")
+        opened = interaction()
+        await button.callback(opened)
+        self.assertEqual(opened.response.send_modal.await_args.args[0].mode, "delete-link")
+
+        link = ("A", "located_in", "B", (12, "contains"))
+        view = self.ns["WikiDeleteLinkConfirmation"](7, 11, link)
+        self.ns["delete_link_pair"] = Mock(return_value=True)
+        self.assertFalse(await view.interaction_check(interaction(user_id=8)))
+        self.ns["require_worldbuilder"].return_value = False
+        self.assertFalse(await view.interaction_check(interaction()))
+        self.ns["require_worldbuilder"].return_value = True
+        confirmed = interaction()
+        self.assertTrue(await view.interaction_check(confirmed))
+        await view.confirm.callback(confirmed)
+        self.ns["delete_link_pair"].assert_called_once_with(11, link)
+        confirmed.response.edit_message.assert_awaited_once_with(
+            content="Relationship removed.", view=None
+        )
 
     def set_content(self, modal, value):
         modal.content._value = value
@@ -294,7 +317,7 @@ class PageManagementUiTests(unittest.IsolatedAsyncioTestCase):
         panel = self.ns["WikiManagementView"](7)
         controls = {child.label: child for child in panel.children}
         self.assertIn("Manage Pages", controls)
-        self.assertEqual(len(panel.children), 9)
+        self.assertEqual(len(panel.children), 10)
 
         i = interaction()
         await controls["Manage Pages"].callback(i)

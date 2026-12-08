@@ -4,6 +4,7 @@ import logging
 import os
 import sqlite3
 import time
+from contextlib import closing
 from urllib.error import URLError
 from pathlib import Path
 
@@ -80,7 +81,7 @@ for mapping in os.getenv(
 # --------------------------------------------------
 
 RELATIONSHIP_TYPES = {
-    "contains": "contained_by",
+    "contains": "located_in",
     "located_in": "contains",
     "member_of": "has_member",
     "rules": "ruled_by",
@@ -89,7 +90,8 @@ RELATIONSHIP_TYPES = {
     "enemy_of": "enemy_of",
     "related_to": "related_to",
     "associated_with": "associated_with",
-    "resides_in": "contains"
+    "resides_in": "hosts",
+    "hosts": "resides_in",
 }
 
 intents = discord.Intents.default()
@@ -498,6 +500,49 @@ def migrate_database():
                 WHERE TRUE
                 ON CONFLICT(entry_id, page_number)
                 DO UPDATE SET content = excluded.content
+            """)
+
+            # Convert legacy containment before checking which reverse rows
+            # are still needed by a location link.
+            cursor.execute("""
+                INSERT INTO wiki_relationships (source_id, relationship, target_id)
+                SELECT source_id, 'located_in', target_id
+                FROM wiki_relationships
+                WHERE relationship = 'contained_by'
+                ON CONFLICT(source_id, relationship, target_id) DO NOTHING
+            """)
+            cursor.execute("""
+                INSERT INTO wiki_relationships (source_id, relationship, target_id)
+                SELECT target_id, 'contains', source_id
+                FROM wiki_relationships
+                WHERE relationship = 'contained_by'
+                ON CONFLICT(source_id, relationship, target_id) DO NOTHING
+            """)
+            cursor.execute("""
+                DELETE FROM wiki_relationships WHERE relationship = 'contained_by'
+            """)
+            cursor.execute("""
+                INSERT INTO wiki_relationships (source_id, relationship, target_id)
+                SELECT target_id, 'hosts', source_id
+                FROM wiki_relationships
+                WHERE relationship = 'resides_in'
+                ON CONFLICT(source_id, relationship, target_id) DO NOTHING
+            """)
+            cursor.execute("""
+                DELETE FROM wiki_relationships AS old_reverse
+                WHERE old_reverse.relationship = 'contains'
+                  AND EXISTS (
+                    SELECT 1 FROM wiki_relationships AS forward
+                    WHERE forward.source_id = old_reverse.target_id
+                      AND forward.target_id = old_reverse.source_id
+                      AND forward.relationship = 'resides_in'
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM wiki_relationships AS forward
+                    WHERE forward.source_id = old_reverse.target_id
+                      AND forward.target_id = old_reverse.source_id
+                      AND forward.relationship = 'located_in'
+                  )
             """)
     finally:
         connection.close()
@@ -961,34 +1006,48 @@ def add_relationship(
 
         connection.close()
 
-def delete_relationship(
-    source_id: str,
-    relationship: str,
-    target_id: str
-) -> bool:
+def get_link_for_deletion(connection, link_id):
+    """Return a link and its existing reverse for confirmation."""
+    link = connection.execute("""
+        SELECT r.source_id, r.relationship, r.target_id, source.title, target.title
+        FROM wiki_relationships r
+        JOIN wiki_entries source ON source.id = r.source_id
+        JOIN wiki_entries target ON target.id = r.target_id
+        WHERE r.id = ?
+    """, (link_id,)).fetchone()
+    if link is None:
+        return None
 
+    source_id, relationship, target_id, source_title, target_title = link
+    reverse_type = RELATIONSHIP_TYPES.get(relationship)
+    if reverse_type is None:
+        reverse_type = next(
+            (kind for kind, reverse in RELATIONSHIP_TYPES.items()
+             if reverse == relationship),
+            None
+        )
+    reverse = connection.execute("""
+        SELECT id, relationship FROM wiki_relationships
+        WHERE source_id = ? AND relationship = ? AND target_id = ? AND id != ?
+    """, (target_id, reverse_type, source_id, link_id)).fetchone()
+    return source_title, relationship, target_title, reverse
+
+
+def delete_link_pair(link_id, expected_link) -> bool:
     connection = sqlite3.connect(DATABASE)
-
-    cursor = connection.cursor()
-
-    cursor.execute("""
-        DELETE FROM wiki_relationships
-        WHERE source_id = ?
-        AND relationship = ?
-        AND target_id = ?
-    """, (
-        source_id,
-        relationship,
-        target_id
-    ))
-
-    deleted = cursor.rowcount > 0
-
-    connection.commit()
-
-    connection.close()
-
-    return deleted
+    try:
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if get_link_for_deletion(connection, link_id) != expected_link:
+                return False
+            reverse = expected_link[3]
+            connection.execute(
+                "DELETE FROM wiki_relationships WHERE id IN (?, ?)",
+                (link_id, reverse[0] if reverse else None)
+            )
+        return True
+    finally:
+        connection.close()
 
 def get_relationships(
     entry_id: str
@@ -4948,6 +5007,7 @@ class WikiLinkRelationshipView(discord.ui.View):
             ("serves", "Serves"),
             ("rules", "Rules"),
             ("resides_in", "Resides in"),
+            ("hosts", "Hosts"),
             ("associated_with", "Associated with")
         ]
 
@@ -5737,6 +5797,153 @@ class WikiSearchResultView(discord.ui.View):
             )
 
             return
+
+        if self.mode == "delete-link":
+            if not await require_worldbuilder(interaction):
+                return
+            try:
+                with closing(sqlite3.connect(DATABASE)) as connection:
+                    links = connection.execute("""
+                        SELECT r.id, r.relationship, e.title
+                        FROM wiki_relationships r
+                        JOIN wiki_entries e ON e.id = r.target_id
+                        WHERE r.source_id = ?
+                        ORDER BY e.title COLLATE NOCASE, r.relationship, r.id
+                    """, (entry_id,)).fetchall()
+            except sqlite3.Error:
+                await interaction.response.send_message(
+                    "Links could not be loaded because of a database error.", ephemeral=True
+                )
+                return
+            if not links:
+                await interaction.response.send_message(
+                    "This entry has no links to delete.", ephemeral=True
+                )
+                return
+            await interaction.response.send_message(
+                "Choose a relationship to remove.",
+                view=WikiDeleteLinkView(self.author_id, links),
+                ephemeral=True
+            )
+
+class WikiDeleteLinkView(discord.ui.View):
+    PAGE_SIZE = 25
+
+    def __init__(self, author_id, links, page=0):
+        super().__init__(timeout=300)
+        self.author_id = author_id
+        self.links = links
+        self.page = page
+        start = page * self.PAGE_SIZE
+        options = [
+            discord.SelectOption(
+                label=title[:100],
+                description=relationship.replace("_", " ")[:100],
+                value=str(link_id)
+            )
+            for link_id, relationship, title in links[start:start + self.PAGE_SIZE]
+        ]
+        select = discord.ui.Select(placeholder="Choose a link to remove", options=options)
+        select.callback = self.select_link
+        self.add_item(select)
+
+        if len(links) > self.PAGE_SIZE:
+            previous = discord.ui.Button(label="Previous", disabled=page == 0)
+            previous.callback = self.previous_page
+            following = discord.ui.Button(
+                label="Next", disabled=start + self.PAGE_SIZE >= len(links)
+            )
+            following.callback = self.next_page
+            self.add_item(previous)
+            self.add_item(following)
+
+    async def interaction_check(self, interaction):
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message(
+                "This link picker belongs to another Worldbuilder.", ephemeral=True
+            )
+            return False
+        return await require_worldbuilder(interaction)
+
+    async def previous_page(self, interaction):
+        await interaction.response.edit_message(
+            view=WikiDeleteLinkView(self.author_id, self.links, self.page - 1)
+        )
+
+    async def next_page(self, interaction):
+        await interaction.response.edit_message(
+            view=WikiDeleteLinkView(self.author_id, self.links, self.page + 1)
+        )
+
+    async def select_link(self, interaction):
+        link_id = int(interaction.data["values"][0])
+        start = self.page * self.PAGE_SIZE
+        if not any(row[0] == link_id for row in self.links[start:start + self.PAGE_SIZE]):
+            await interaction.response.send_message("Choose a link from this page.", ephemeral=True)
+            return
+
+        try:
+            with closing(sqlite3.connect(DATABASE)) as connection:
+                link = get_link_for_deletion(connection, link_id)
+        except sqlite3.Error:
+            await interaction.response.send_message("The link could not be loaded.", ephemeral=True)
+            return
+
+        if link is None:
+            await interaction.response.edit_message(content="That link no longer exists.", view=None)
+            return
+
+        source, relationship, target, reverse = link
+        source = discord.utils.escape_markdown(source[:200])
+        target = discord.utils.escape_markdown(target[:200])
+        message = f"Remove this relationship?\n\n**{source}** · {relationship.replace('_', ' ')} · **{target}**"
+        if reverse:
+            reverse_label = reverse[1].replace("_", " ")
+            message += f"\n**{target}** · {reverse_label} · **{source}**"
+        else:
+            message += "\nOnly one direction is saved."
+
+        await interaction.response.edit_message(
+            content=message, view=WikiDeleteLinkConfirmation(self.author_id, link_id, link)
+        )
+
+
+class WikiDeleteLinkConfirmation(discord.ui.View):
+    def __init__(self, author_id, link_id, link):
+        super().__init__(timeout=300)
+        self.author_id = author_id
+        self.link_id = link_id
+        self.link = link
+
+    async def interaction_check(self, interaction):
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message(
+                "This confirmation belongs to another Worldbuilder.", ephemeral=True
+            )
+            return False
+        return await require_worldbuilder(interaction)
+
+    @discord.ui.button(label="Delete Link", style=discord.ButtonStyle.danger)
+    async def confirm(self, interaction, button):
+        try:
+            deleted = delete_link_pair(self.link_id, self.link)
+        except sqlite3.Error:
+            await interaction.response.send_message(
+                "The link could not be deleted because of a database error.", ephemeral=True
+            )
+            return
+
+        message = "Relationship removed." if deleted else (
+            "This link changed. Open Delete Link again to review it."
+        )
+        await interaction.response.edit_message(content=message, view=None)
+        self.stop()
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction, button):
+        await interaction.response.edit_message(content="Link deletion canceled.", view=None)
+        self.stop()
+
 
 # --------------------------------------------------
 # Entry Page Management
@@ -6910,6 +7117,14 @@ class WikiManagementView(discord.ui.View):
         )
         self.add_item(delete_category_button)
 
+        delete_link_button = discord.ui.Button(
+            label="Delete Link",
+            style=discord.ButtonStyle.danger,
+            row=2
+        )
+        delete_link_button.callback = self.open_delete_link
+        self.add_item(delete_link_button)
+
         # --------------------------------------------------
         # Home
         # --------------------------------------------------
@@ -7002,6 +7217,12 @@ class WikiManagementView(discord.ui.View):
             )
 
         return callback
+
+    async def open_delete_link(self, interaction: discord.Interaction):
+        if await require_worldbuilder(interaction):
+            await interaction.response.send_modal(
+                WikiEntrySearchModal(mode="delete-link", author_id=interaction.user.id)
+            )
 
     # --------------------------------------------------
     # Delete Entry
@@ -7153,6 +7374,12 @@ async def wiki_manage(
             "Create a relationship between "
             "two wiki entries."
         ),
+        inline=True
+    )
+
+    embed.add_field(
+        name="Delete Link",
+        value="Remove an existing relationship in both directions.",
         inline=True
     )
 
